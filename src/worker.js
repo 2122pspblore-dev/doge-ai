@@ -550,11 +550,15 @@ export default {
         const body = await request.json();
         const prompt = String(body.prompt || "").trim();
         if (!prompt || prompt.length > 1800) return json({ error: "Enter an image prompt under 1,800 characters." }, 400);
-        const asksForText = prompt.includes('"') || prompt.includes("'") || /text|word|letter|sign|label|caption|typography/i.test(prompt);
-        const imagePrompt = asksForText
-          ? prompt + "\nTYPOGRAPHY: render requested wording exactly, letter-for-letter, with correct spelling, no substitutions or extra words. Keep text short, prominent, and clearly readable."
-          : prompt + "\\nDo not include lettering, words, logos, captions, or watermarks unless explicitly requested.";
-        const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 4 });
+        const quotedText = [...prompt.matchAll(/["“”']([^"“”']{1,100})["“”']/g)].map(match => match[1].trim()).filter(Boolean);
+        const asksForText = quotedText.length > 0 || /text|word|letter|sign|label|caption|typography|poster|logo|title/i.test(prompt);
+        const textRules = quotedText.length
+          ? "\\nEXACT TEXT REQUIREMENT: The following wording must appear exactly as written, preserving every character, capitalization, spacing, and punctuation: " + quotedText.map(value => JSON.stringify(value)).join("; ") + ". Do not paraphrase, translate, autocorrect, misspell, omit, duplicate, or add any other text. Make the lettering large, high-contrast, clean, and unobstructed."
+          : asksForText
+            ? "\\nTEXT REQUIREMENT: Include only the words explicitly requested in the prompt. Copy them exactly. Do not invent extra lettering, labels, signatures, or watermarks. Use simple, clear, high-contrast typography."
+            : "\\nDo not include lettering, words, logos, captions, signatures, or watermarks unless explicitly requested.";
+        const imagePrompt = "Create a polished, coherent image that follows the user's request closely. Prioritize the main subject, composition, visual details, and requested style. Avoid unrelated objects, visual clutter, distorted anatomy, and unintended text.\\nUSER PROMPT: " + prompt + textRules;
+        const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 8 });
         if (!result?.image) return json({ error: "The image model returned no image." }, 502);
         return json({ image: "data:image/jpeg;base64," + result.image });
       } catch { return json({ error: "Image generation failed. Please try again." }, 502); }
