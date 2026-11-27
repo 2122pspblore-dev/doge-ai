@@ -305,3 +305,28 @@ body{overflow:hidden}
 .doge-pwa-help{position:absolute;right:0;bottom:calc(100% + 9px);width:min(350px,calc(100vw - 36px));padding:13px;background:#211d2a;border:1px solid #5b4b70;border-radius:12px;box-shadow:0 12px 40px #0008}
 .doge-pwa-help>b{display:flex;align-items:center;gap:7px}.doge-pwa-help p{color:#c8c0d0;font-size:11px;line-height:1.55}.doge-pwa-help button{border:0;background:#8061b5;color:white;border-radius:7px;padding:7px 11px;cursor:pointer}
 @media(max-width:520px){.doge-pwa-install{left:10px;right:10px;bottom:10px;max-width:none;gap:7px;padding:9px}.doge-pwa-copy span{font-size:10px}.doge-pwa-install>button{padding:7px;font-size:10px}}
+
+
+/* DOGE AI graphite-black visual refresh */
+:root{color-scheme:dark;--doge-bg:#08090c;--doge-panel:#101217;--doge-panel-raised:#151922;--doge-border:#252b36;--doge-text:#edf1f7;--doge-muted:#8993a3;--doge-accent:#7dd3fc}
+body,.app{background:var(--doge-bg);color:var(--doge-text)}
+.sidebar{background:#0d0f13;border-color:#202630}
+.main,.conversation{background:#08090c}
+header{border-color:#1d232d;background:#0b0d11}
+.new-chat,.search-wrap,.composer,.v2-toolbar button,.v2-toolbar select,.v2-panel,.v2-dialog,.settings-modal,.cowork-panel,.thinking-content{background:var(--doge-panel);border-color:var(--doge-border)}
+.new-chat:hover,.side-item:hover,.history-row:hover,.history-row.active,.v2-toolbar button:hover,.v2-toolbar select:hover{background:var(--doge-panel-raised)}
+.composer:focus-within{border-color:#42647a}
+.send,.v2-primary,.modal-done{background:#d8f0ff;color:#07111a}
+.logo,.big-logo,.mini-logo{background:#d8f0ff;color:#07111a}
+.model span:first-child,.thinking-title{color:#b8dff5}
+.dot{background:#7dd3fc}
+.starter-grid button{background:#101217;border-color:#252b36}
+.starter-grid button:hover{border-color:#527c94}
+.provider-indicator{border-color:#29475a;color:#9bdcf9}
+.image-mode-tabs button.active{background:#d8f0ff;color:#07111a;border-color:#d8f0ff}
+:root[data-theme="light"]{color-scheme:dark}
+:root[data-theme="light"] body,:root[data-theme="light"] .sidebar,:root[data-theme="light"] .main,:root[data-theme="light"] .conversation{background:#08090c;color:#edf1f7}
+:root[data-theme="light"] .sidebar{border-color:#202630}
+:root[data-theme="light"] .bubble,:root[data-theme="light"] .composer,:root[data-theme="light"] .v2-panel,:root[data-theme="light"] .cowork-panel,:root[data-theme="light"] .settings-modal{background:#101217;color:#edf1f7;border-color:#252b36}
+:root[data-theme="light"] .composer textarea,:root[data-theme="light"] .cowork-form textarea{color:#edf1f7;background:#101217}
+:root[data-theme="light"] .side-item,:root[data-theme="light"] .history-open,:root[data-theme="light"] .cowork-launch{color:#cbd5e1}
