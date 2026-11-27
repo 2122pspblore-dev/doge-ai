@@ -360,3 +360,22 @@ header{border-color:#1d232d;background:#0b0d11}
   .main>header>.icon-btn{padding:5px}
   .main>header>.share-top,.main>header>.memory-top,.main>header .gc-launch{min-width:28px;padding:6px}
 }
+
+
+/* Correct fix: GroupChats was fixed to the viewport, independently overlaying header buttons.
+   Put the invite control in normal header flex flow so it reserves its own space. */
+.main>header>.gc-wrap{
+  position:relative!important;
+  inset:auto!important;
+  z-index:21;
+  flex:0 0 auto;
+  width:auto;
+  margin:0;
+  align-self:center;
+}
+.main>header>.gc-wrap>.gc-launch{white-space:nowrap}
+.main>header>.gc-wrap>.gc-panel{position:absolute;top:calc(100% + 8px);right:0;left:auto;bottom:auto}
+@media(max-width:700px){
+  .main>header>.gc-wrap{position:relative!important;top:auto!important;right:auto!important}
+  .main>header>.gc-wrap>.gc-panel{right:0;left:auto;width:min(94vw,420px)}
+}
