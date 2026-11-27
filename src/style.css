@@ -330,3 +330,33 @@ header{border-color:#1d232d;background:#0b0d11}
 :root[data-theme="light"] .bubble,:root[data-theme="light"] .composer,:root[data-theme="light"] .v2-panel,:root[data-theme="light"] .cowork-panel,:root[data-theme="light"] .settings-modal{background:#101217;color:#edf1f7;border-color:#252b36}
 :root[data-theme="light"] .composer textarea,:root[data-theme="light"] .cowork-form textarea{color:#edf1f7;background:#101217}
 :root[data-theme="light"] .side-item,:root[data-theme="light"] .history-open,:root[data-theme="light"] .cowork-launch{color:#cbd5e1}
+
+
+/* Header actions: prevent Share, Memory, Invite and mode controls colliding */
+.main>header{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;overflow:visible}
+.main>header>.model{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.main>header>.share-top{margin-left:auto;flex:0 0 auto;white-space:nowrap}
+.main>header>.memory-top,.main>header>.mode{flex:0 0 auto;white-space:nowrap}
+.main>header>.gc-wrap{position:relative;flex:0 0 auto;margin:0;min-width:0}
+.main>header .gc-launch{white-space:nowrap;max-width:100%}
+@media(max-width:900px){
+  .main>header{gap:6px;padding-left:10px;padding-right:10px}
+  .main>header>.model{font-size:13px}
+  .main>header>.provider-indicator{display:none}
+}
+@media(max-width:520px){
+  .main>header{gap:5px;padding-left:8px;padding-right:8px}
+  .main>header>.share-top,.main>header>.memory-top,.main>header .gc-launch{padding:7px;min-width:32px;justify-content:center}
+  .main>header>.share-top span,.main>header>.memory-top span{display:none}
+  .main>header .gc-launch{font-size:0;gap:0}
+  .main>header .gc-launch svg{width:15px;height:15px;flex:0 0 auto}
+  .main>header .gc-launch span{font-size:10px;line-height:14px;padding:0 5px}
+  .main>header>.mode{font-size:0;padding:7px;gap:0}
+  .main>header>.mode .dot{width:7px;height:7px}
+}
+@media(max-width:360px){
+  .main>header{gap:4px;padding-left:6px;padding-right:6px}
+  .main>header>.model{font-size:12px}
+  .main>header>.icon-btn{padding:5px}
+  .main>header>.share-top,.main>header>.memory-top,.main>header .gc-launch{min-width:28px;padding:6px}
+}
