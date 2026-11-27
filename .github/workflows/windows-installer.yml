@@ -7,6 +7,9 @@ on:
       - main
     paths:
       - "desktop/**"
+      - "src/**"
+      - "public/**"
+      - "index.html"
       - "src-tauri/**"
       - "package.json"
       - ".github/workflows/windows-installer.yml"
@@ -15,6 +18,9 @@ on:
       - main
     paths:
       - "desktop/**"
+      - "src/**"
+      - "public/**"
+      - "index.html"
       - "src-tauri/**"
       - "package.json"
       - ".github/workflows/windows-installer.yml"
@@ -44,10 +50,26 @@ jobs:
       - name: Build NSIS installer
         run: npm run desktop:build -- --bundles nsis
 
-      - name: Upload installer
+      - name: Prepare stable installer filename
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer was not generated." }
+          Copy-Item $installer.FullName "DOGE-AI-Setup.exe"
+
+      - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: DOGE-AI-Windows-Installer
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: DOGE-AI-Setup.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish latest Windows installer
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: DOGE AI — Latest Windows Installer
+          body: Automated Windows installer built from the latest main branch.
+          files: DOGE-AI-Setup.exe
+          make_latest: true
