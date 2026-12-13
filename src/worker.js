@@ -7,9 +7,11 @@ const CHAT_MODELS = {
 const chooseAutomaticModel = messages => {
   const recent = (messages || []).slice(-6).map(message => String(message.content || "")).join("\n");
   const text = recent.toLowerCase();
-  const codeSignals = /\b(code|debug|program|function|javascript|typescript|python|html|css|sql|api|repository|repo|bug|stack trace|compile|refactor|implement|algorithm|build|create|feature|website|component|script|github|deploy)\b/.test(text);
-  const reasoningSignals = /\b(step by step|compare|analyze|prove|derive|calculate|multi.?step|architecture|design|trade.?off|why does|root cause|math|equation)\b/.test(text);
-  const longTask = recent.length > 1800;
+  // Keep everyday questions on the fast model. Reserve the slower model for
+  // unmistakably technical or multi-step reasoning requests.
+  const codeSignals = /\b(code|debug|programming|function|javascript|typescript|python|html|css|sql|api|repository|repo|bug|stack trace|compile|refactor|implement|algorithm|command line|terminal|github|deploy)\b/.test(text);
+  const reasoningSignals = /\b(step by step|compare|analyze|prove|derive|calculate|multi.?step|architecture|trade.?off|why does|root cause|math|equation)\b/.test(text);
+  const longTask = recent.length > 2200;
   return codeSignals || reasoningSignals || longTask ? "thinking" : "fast";
 };
 const json = (data, status=200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -256,7 +258,7 @@ const runTextModel = async (env, cloudflareModel, options) => {
     try {
       // Don't let a slow Workers AI response stall the backup provider indefinitely.
       const result = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("Cloudflare AI timed out after 40 seconds")), 40000);
+        const timer = setTimeout(() => reject(new Error("Cloudflare AI timed out after 22 seconds")), 22000);
         Promise.resolve(env.AI.run(cloudflareModel, options)).then(
           value => { clearTimeout(timer); resolve(value); },
           error => { clearTimeout(timer); reject(error); }
