@@ -402,6 +402,59 @@ const adaptOpenRouterStream = response => adaptProviderStream(response, item => 
 const adaptGeminiStream = response => adaptProviderStream(response, item => (item.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join(""));
 
 
+const extractExactImageText = prompt => {
+  const matches = [...prompt.matchAll(/"([^"\\n]{1,120})"|“([^”\\n]{1,120})”/g)];
+  return matches.map(match => (match[1] || match[2] || "").trim()).filter(Boolean).slice(0, 6);
+};
+
+const escapeSvgText = value => String(value)
+  .replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;")
+  .replace(/'/g, "&apos;");
+
+const wrapImageCaption = (value, maxChars = 28) => {
+  const words = String(value).replace(/\\s+/g, " ").trim().split(" ");
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? line + " " + word : word;
+    if (line && next.length > maxChars) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+};
+
+const svgDataUrl = (jpegBase64, exactText) => {
+  const lines = wrapImageCaption(exactText);
+  const longest = Math.max(1, ...lines.map(line => line.length));
+  const fontSize = Math.max(25, Math.min(56, Math.floor(820 / (longest * 0.58))));
+  const lineHeight = Math.round(fontSize * 1.22);
+  const panelHeight = Math.min(560, Math.max(190, lines.length * lineHeight + 76));
+  const panelY = 1024 - panelHeight;
+  const firstY = panelY + panelHeight / 2 - ((lines.length - 1) * lineHeight) / 2;
+  const tspans = lines.map((line, index) =>
+    '<tspan x="512" dy="' + (index === 0 ? 0 : lineHeight) + '">' + escapeSvgText(line) + '</tspan>'
+  ).join("");
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">' +
+    '<image x="0" y="0" width="1024" height="1024" preserveAspectRatio="xMidYMid slice" xlink:href="data:image/jpeg;base64,' + jpegBase64 + '"/>' +
+    '<rect x="0" y="' + panelY + '" width="1024" height="' + panelHeight + '" fill="#080a10" fill-opacity="0.96"/>' +
+    '<text x="512" y="' + firstY + '" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="' + fontSize + '" font-weight="700">' + tspans + '</text>' +
+    '</svg>';
+  const bytes = new TextEncoder().encode(svg);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return "data:image/svg+xml;base64," + btoa(binary);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -550,18 +603,42 @@ export default {
         const body = await request.json();
         const prompt = String(body.prompt || "").trim();
         if (!prompt || prompt.length > 1800) return json({ error: "Enter an image prompt under 1,800 characters." }, 400);
-        const quotedText = [...prompt.matchAll(/["“”']([^"“”']{1,100})["“”']/g)].map(match => match[1].trim()).filter(Boolean);
-        const asksForText = quotedText.length > 0 || /text|word|letter|sign|label|caption|typography|poster|logo|title/i.test(prompt);
-        const textRules = quotedText.length
-          ? "\\nEXACT TEXT REQUIREMENT: The following wording must appear exactly as written, preserving every character, capitalization, spacing, and punctuation: " + quotedText.map(value => JSON.stringify(value)).join("; ") + ". Do not paraphrase, translate, autocorrect, misspell, omit, duplicate, or add any other text. Make the lettering large, high-contrast, clean, and unobstructed."
-          : asksForText
-            ? "\\nTEXT REQUIREMENT: Include only the words explicitly requested in the prompt. Copy them exactly. Do not invent extra lettering, labels, signatures, or watermarks. Use simple, clear, high-contrast typography."
-            : "\\nDo not include lettering, words, logos, captions, signatures, or watermarks unless explicitly requested.";
-        const imagePrompt = "Create a polished, coherent image that follows the user's request closely. Prioritize the main subject, composition, visual details, and requested style. Avoid unrelated objects, visual clutter, distorted anatomy, and unintended text.\\nUSER PROMPT: " + prompt + textRules;
-        const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: imagePrompt, steps: 8 });
+
+        // Text inside generated pixels is unreliable. Extract quoted copy and render it
+        // afterwards as real SVG typography so spelling and punctuation stay exact.
+        const exactText = extractExactImageText(prompt).join(" · ");
+        const asksForText = /text|word|letter|sign|label|caption|typography|poster|logo|title/i.test(prompt);
+        const textInstructions = exactText
+          ? " Do not draw any text, letters, logos, signs, captions, signatures, or watermarks. Leave the bottom 22 percent visually simple and uncluttered; DOGE AI will add the exact requested wording as crisp typography afterward."
+          : " Do not draw any text, letters, logos, signs, captions, signatures, or watermarks.";
+        const imagePrompt = "Create a polished, coherent image that follows the user's visual request. Prioritize the main subject, composition, lighting, and requested style. Avoid visual clutter and unintended text. USER VISUAL REQUEST: " + prompt + textInstructions;
+        const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
+          prompt: imagePrompt,
+          steps: 4
+        });
         if (!result?.image) return json({ error: "The image model returned no image." }, 502);
-        return json({ image: "data:image/jpeg;base64," + result.image });
-      } catch { return json({ error: "Image generation failed. Please try again." }, 502); }
+
+        const rawImage = typeof result.image === "string"
+          ? result.image.replace(/^data:image\\/[^;]+;base64,/i, "")
+          : (() => {
+              const bytes = new Uint8Array(result.image);
+              let binary = "";
+              for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+              return btoa(binary);
+            })();
+        const image = exactText
+          ? svgDataUrl(rawImage, exactText)
+          : "data:image/jpeg;base64," + rawImage;
+        return json({
+          image,
+          textOverlayApplied: Boolean(exactText),
+          textOverlayHint: asksForText && !exactText
+            ? 'For reliably spelled wording, put the exact text in double quotes in your prompt.'
+            : null
+        });
+      } catch (error) {
+        return json({ error: "Image generation failed. Please try again." }, 502);
+      }
     }
 
     if (url.pathname === "/api/image/edit") {
