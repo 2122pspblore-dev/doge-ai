@@ -98,9 +98,22 @@ export default function App(){
   let memoryForRequest=activeChat.memory||'',memoryWarning='';const rememberMatch=clean.match(/^(?:please\s+)?remember(?:\s+that)?[: ,]+([\s\S]+)/i);if(rememberMatch){const note=rememberMatch[1].trim();if(/password|passcode|api key|secret key|private key|credit card|bank account|social security/i.test(note)){memoryWarning='Passwords, API keys, and financial secrets are not saved to conversation memory.';}else if(note){memoryForRequest=[memoryForRequest,note].filter(Boolean).join('\n').slice(-3000);updateChat(activeChat.id,c=>({...c,memory:memoryForRequest}));}}
   const user={role:'user',content:prompt,displayContent:clean,attachments:attached.map(f=>f.name),images:attached.filter(f=>f.type==='image').map(f=>f.content)};
   const history=overrideMessages||[...messages,user],chatId=activeChat.id;
-  updateChat(chatId,c=>({...c,title:c.messages.length?c.title:(clean.slice(0,42)||attached[0]?.name||'New chat'),messages:[...history,{role:'assistant',content:'',streaming:true}],updatedAt:Date.now()}));
+  const isFirstMessage = messages.length === 0 && !overrideMessages;
+  const fallbackTitle = clean.slice(0,42) || attached[0]?.name || 'New chat';
+  updateChat(chatId,c=>({...c,title:c.messages.length?c.title:fallbackTitle,messages:[...history,{role:'assistant',content:'',streaming:true}],updatedAt:Date.now()}));
+  // Generate the title from the first user message in parallel with the assistant reply.
+  if (isFirstMessage && clean) {
+   fetch('/api/title',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:clean})})
+    .then(response=>response.ok?response.json():null)
+    .then(data=>{if(data?.title)updateChat(chatId,c=>{
+     const firstUser=c.messages.find(m=>m.role==='user');
+     const firstText=firstUser?.displayContent||firstUser?.content||'';
+     return firstText===clean?{...c,title:data.title,updatedAt:Date.now()}:c;
+    })})
+    .catch(()=>{});
+  }
   setText('');setFiles([]);setError('');setBusy(true);setActiveProvider('');setActiveModel('');setError(memoryWarning);setThinkingLabel('Doge AI is thinking…');
-  try{await streamReply(history,chatId,memoryForRequest);if(!activeChat.messages.length&&clean){try{const titleResponse=await fetch('/api/title',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:clean})});const titleData=await titleResponse.json();if(titleResponse.ok&&titleData.title)updateChat(chatId,c=>({...c,title:titleData.title,updatedAt:Date.now()}))}catch{}}}catch(e){if(e.name!=='AbortError')setError((e.message||'Could not reach Doge AI.')+' You can retry the answer.');updateChat(chatId,c=>({...c,messages:c.messages.filter(m=>!(m.role==='assistant'&&m.streaming&&!m.content)).map(m=>m.streaming?{...m,streaming:false}:m)}))}
+  try{await streamReply(history,chatId,memoryForRequest)}catch(e){if(e.name!=='AbortError')setError((e.message||'Could not reach Doge AI.')+' You can retry the answer.');updateChat(chatId,c=>({...c,messages:c.messages.filter(m=>!(m.role==='assistant'&&m.streaming&&!m.content)).map(m=>m.streaming?{...m,streaming:false}:m)}))}
   finally{setBusy(false);setStreamingId(null);setThinkingLabel('Doge AI is thinking…')}
  }
  function regenerate(index){if(busy)return;const history=messages.slice(0,index);if(!history.length)return;const lastUser=[...history].reverse().find(m=>m.role==='user');if(!lastUser)return;updateChat(activeId,c=>({...c,messages:history}));send(lastUser.displayContent||lastUser.content,history)}
