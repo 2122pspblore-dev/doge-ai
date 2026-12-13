@@ -67,7 +67,7 @@ export default function DogeV2Tools({ activeChat, messages, chats, setChats, set
       const response = await fetch('/api/image', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt:imagePrompt.trim()}) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Image generation failed');
-      updateChat(activeChat.id, c => ({...c, messages:[...c.messages, {role:'assistant', content:'Image generated from: ' + imagePrompt, image:data.image}], updatedAt:Date.now()}));
+      updateChat(activeChat.id, c => ({...c, messages:[...c.messages, {role:'assistant', content:'Image generated from: ' + imagePrompt + (data.textOverlayHint ? '\n\nTip: ' + data.textOverlayHint : ''), image:data.image}], updatedAt:Date.now()}));
       saveUsage('images');
       setImageOpen(false); setImagePrompt('');
     } catch(e) { setError(e.message); }
