@@ -403,7 +403,7 @@ const adaptGeminiStream = response => adaptProviderStream(response, item => (ite
 
 
 const extractExactImageText = prompt => {
-  const matches = [...prompt.matchAll(/"([^"\\n]{1,120})"|“([^”\\n]{1,120})”/g)];
+  const matches = [...prompt.matchAll(/"([^"\n]{1,120})"|“([^”\n]{1,120})”/g)];
   return matches.map(match => (match[1] || match[2] || "").trim()).filter(Boolean).slice(0, 6);
 };
 
@@ -415,7 +415,7 @@ const escapeSvgText = value => String(value)
   .replace(/'/g, "&apos;");
 
 const wrapImageCaption = (value, maxChars = 28) => {
-  const words = String(value).replace(/\\s+/g, " ").trim().split(" ");
+  const words = String(value).replace(/\s+/g, " ").trim().split(" ");
   const lines = [];
   let line = "";
   for (const word of words) {
@@ -619,7 +619,7 @@ export default {
         if (!result?.image) return json({ error: "The image model returned no image." }, 502);
 
         const rawImage = typeof result.image === "string"
-          ? result.image.replace(/^data:image\\/[^;]+;base64,/i, "")
+          ? result.image.replace(/^data:image\/[^;]+;base64,/i, "")
           : (() => {
               const bytes = new Uint8Array(result.image);
               let binary = "";
