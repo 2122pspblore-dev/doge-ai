@@ -1,6 +1,8 @@
 node_modules
- dist
+dist
 .wrangler
 .env
 .env.*
 !.env.example
+worker-rs/target/
+worker-rs/build/

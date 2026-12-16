@@ -4,6 +4,36 @@ const CHAT_MODELS = {
   thinking: "@cf/openai/gpt-oss-120b"
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Best-effort in-isolate rate limiter (per identity or IP, per-minute window).
+// Isolate-local by design; move to Durable Objects/KV for cross-isolate guarantees.
+const rateBuckets = new Map();
+const rateLimit = (key, limit, windowMs = 60000) => {
+  const now = Date.now();
+  let bucket = rateBuckets.get(key);
+  if (!bucket || now - bucket.start > windowMs) { bucket = { start: now, count: 0 }; rateBuckets.set(key, bucket); }
+  if (rateBuckets.size > 10000) rateBuckets.clear();
+  bucket.count += 1;
+  return bucket.count <= limit;
+};
+
+// Resolve the caller identity: prefer a server-issued session token, fall back
+// to the legacy self-asserted device header. Returns {deviceId, username} or null.
+const resolveIdentity = async (db, request) => {
+  const session = request.headers.get("X-Doge-Session") || "";
+  if (session && session.length <= 128) {
+    const row = await db.prepare("SELECT s.device_id, u.username FROM sessions s JOIN users u ON u.device_id = s.device_id WHERE s.token = ?").bind(session).first();
+    if (row) return { deviceId: row.device_id, username: row.username };
+  }
+  const deviceId = request.headers.get("X-Doge-Device") || "";
+  if (UUID_RE.test(deviceId)) {
+    const row = await db.prepare("SELECT device_id, username FROM users WHERE device_id = ?").bind(deviceId).first();
+    if (row) return { deviceId: row.device_id, username: row.username };
+  }
+  return null;
+};
+
 const chooseAutomaticModel = messages => {
   const recent = (messages || []).slice(-6).map(message => String(message.content || "")).join("\n");
   const text = recent.toLowerCase();
@@ -180,7 +210,7 @@ const searchWeb = async query => {
   try {
     return await searchGoogleNews(q);
   } catch (error) { errors.push("Google News RSS: " + String(error?.message || error)); }
-  const headers = { "User-Agent": "Mozilla/5.0 (compatible; DOGEAI/1.0; +https://dog1e.vercel.app)", "Accept": "text/html,application/xhtml+xml" };
+  const headers = { "User-Agent": "Mozilla/5.0 (compatible; DOGEAI/1.0; +https://doge-ai.2122pspblore.workers.dev)", "Accept": "text/html,application/xhtml+xml" };
   // Try DuckDuckGo first, then Bing if it blocks the Worker or changes its markup.
   const providers = [
     { name: "DuckDuckGo", url: "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(q), parse: html => {
@@ -337,7 +367,7 @@ const runTextModel = async (env, cloudflareModel, options) => {
         headers: {
           "Authorization": "Bearer " + env.OPENROUTER_API_KEY,
           "Content-Type": "application/json",
-          "HTTP-Referer": "https://dog1e.vercel.app",
+          "HTTP-Referer": "https://doge-ai.2122pspblore.workers.dev",
           "X-Title": "DOGE AI"
         },
         body: JSON.stringify({
@@ -460,13 +490,22 @@ const svgDataUrl = (jpegBase64, exactText) => {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Enforce HTTPS in the app itself (localhost dev excluded).
+    if (url.protocol === "http:" && !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname)) {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 308);
+    }
     if (url.pathname === "/api/chat") {
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
       try {
         const body = await request.json();
+        const limiterKey = request.headers.get("X-Doge-Device") || request.headers.get("cf-connecting-ip") || "anonymous";
+        if (!rateLimit("chat:" + limiterKey, 12)) return json({ error: "Too many chat requests. Please wait a moment and try again." }, 429);
         if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 40) return json({ error: "Send between 1 and 40 messages." }, 400);
         const totalChars = body.messages.reduce((sum, m) => sum + String(m.content ?? "").length, 0);
         if (totalChars > 100000) return json({ error: "This conversation is too large. Start a new chat or attach smaller files." }, 413);
+        const oversizedImage = body.messages.some(m => Array.isArray(m.images) && m.images.some(src => typeof src !== "string" || src.length > 1500000));
+        if (oversizedImage) return json({ error: "Attached images are too large. Please use roughly 1 MB or less per image." }, 413);
         const styles = {
           Friendly: "Use a friendly, natural, encouraging tone.",
           Concise: "Be concise and direct. Prefer short answers unless detail is needed.",
@@ -495,8 +534,8 @@ export default {
         // Current-status questions must trigger search even if the UI's optional search toggle is off.
         if (needsLiveSearch(latestText)) {
           try {
-            const statusQuery = /\\b(microsoft|office\\s*365|m365)\\b/i.test(latestText) && /\\b(status|down|outage|service|working|online)\\b/i.test(latestText);
-            const shortFollowUp = latestText.trim().split(/\\s+/).length <= 8;
+            const statusQuery = /\b(microsoft|office\s*365|m365)\b/i.test(latestText) && /\b(status|down|outage|service|working|online)\b/i.test(latestText);
+            const shortFollowUp = latestText.trim().split(/\s+/).length <= 8;
             const searchQuery = statusQuery ? latestText : (shortFollowUp ? (recentUserContext || latestText) : latestText);
             liveSources = await searchWeb(searchQuery);
             const retrievedAt = new Date().toISOString();
@@ -566,7 +605,9 @@ export default {
       if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !(env.OPENROUTER_API_KEY && env.OPENROUTER_ALLOW_FALLBACK === "true")) return json({ error: "DOGE AI has no model provider configured." }, 503);
       try {
         const body = await request.json();
-        const prompt = String(body.prompt || "").trim().slice(0, 1800);
+        const rawPrompt = String(body.prompt || "").trim();
+        if (rawPrompt.length > 10000) return json({ error: "That prompt is too long for a title (max 10,000 characters)." }, 413);
+        const prompt = rawPrompt.slice(0, 1800);
         if (!prompt) return json({ error: "A conversation prompt is required." }, 400);
         const output = await runTextModel(env, CHAT_MODELS.fast, { messages: [
           { role: "system", content: "Create a concise, specific conversation title of 3 to 7 words. Return only the title, with no quotes, punctuation at the end, or explanation." },
@@ -658,9 +699,19 @@ export default {
         if (!result?.image) return json({ error: "The image editor returned no image." }, 502);
         let edited = result.image;
         if (typeof edited === "string" && /^https?:\/\//i.test(edited)) {
+          // Only fetch model-returned image URLs from expected https hosts, with a size cap.
+          let parsed = null;
+          try { parsed = new URL(edited); } catch { parsed = null; }
+          const allowedHosts = ["r2.dev", "workers.dev", "googleapis.com", "googleusercontent.com", "oaiusercontent.com", "cdn.openai.com"];
+          if (!parsed || parsed.protocol !== "https:" || !allowedHosts.some(h => parsed.hostname === h || parsed.hostname.endsWith("." + h))) {
+            return json({ error: "The edited image could not be retrieved." }, 502);
+          }
           const downloaded = await fetch(edited);
           if (!downloaded.ok) return json({ error: "The edited image could not be retrieved." }, 502);
-          edited = new Uint8Array(await downloaded.arrayBuffer());
+          if (!/^image\//i.test(downloaded.headers.get("content-type") || "")) return json({ error: "The edited image could not be retrieved." }, 502);
+          const buffer = await downloaded.arrayBuffer();
+          if (buffer.byteLength > 5000000) return json({ error: "The edited image could not be retrieved." }, 502);
+          edited = new Uint8Array(buffer);
         }
         if (typeof edited !== "string") {
           const bytes = new Uint8Array(edited);
@@ -674,37 +725,50 @@ export default {
 
     if (url.pathname === "/api/search") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      if (!env.DB) return json({ error: "Search is not available yet." }, 503);
+      const identity = await resolveIdentity(env.DB, request);
+      if (!identity) return json({ error: "Create your DOGE AI user first." }, 401);
+      const limiterKey = identity.deviceId || request.headers.get("cf-connecting-ip") || "anonymous";
+      if (!rateLimit("search:" + limiterKey, 30)) return json({ error: "Too many searches. Please wait a moment and try again." }, 429);
       const query = (url.searchParams.get("q") || "").trim();
       if (!query || query.length > 240) return json({ error: "Enter a search query under 240 characters." }, 400);
       try {
         const results = await searchWeb(query);
         return json({ results, provider: results[0]?.provider || "web", searchedAt: new Date().toISOString() });
-      } catch (error) {
-        return json({ error: "All search sources failed: " + String(error?.message || error).slice(0, 500), results: [], searchedAt: new Date().toISOString() }, 502);
+      } catch {
+        // Keep upstream failure details out of client responses.
+        return json({ error: "Search is temporarily unavailable. Please try again.", results: [], searchedAt: new Date().toISOString() }, 502);
       }
     }
 
 
-    // Device-based DOGE AI profiles and shared group conversations.
+    // Session- or device-based DOGE AI profiles and shared group conversations.
     const db = env.DB;
     if (url.pathname.startsWith("/api/users") || url.pathname.startsWith("/api/groups")) {
       if (!db) return json({ error: "Group chat database is not configured." }, 503);
-      const deviceId = request.headers.get("X-Doge-Device") || "";
-      const validId = /^[a-f0-9-]{36}$/i.test(deviceId);
-      const user = validId ? await db.prepare("SELECT device_id, username FROM users WHERE device_id = ?").bind(deviceId).first() : null;
+      await db.prepare("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at TEXT NOT NULL)").run();
+      const identity = await resolveIdentity(db, request);
+      const deviceId = identity?.deviceId || "";
+      const user = identity || null;
       const parts = url.pathname.split("/").filter(Boolean);
       try {
-        if (url.pathname === "/api/users/me" && request.method === "GET") return json({ user: user || null });
+        if (url.pathname === "/api/users/me" && request.method === "GET") return json({ user: user ? { username: user.username } : null });
         if (url.pathname === "/api/users/register" && request.method === "POST") {
           const body = await request.json();
           const username = String(body.username || "").trim();
-          if (!validId) return json({ error: "This device could not be identified. Refresh and try again." }, 400);
+          const rawDeviceId = request.headers.get("X-Doge-Device") || "";
+          if (!UUID_RE.test(rawDeviceId)) return json({ error: "This device could not be identified. Refresh and try again." }, 400);
           if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) return json({ error: "Username must be 3–20 characters using letters, numbers, or underscores." }, 400);
-          if (user) return json({ user });
+          if (user) return json({ user: { username: user.username } });
           try {
-            await db.prepare("INSERT INTO users (device_id, username) VALUES (?, ?)").bind(deviceId, username).run();
+            await db.batch([
+              db.prepare("INSERT INTO users (device_id, username) VALUES (?, ?)").bind(rawDeviceId, username),
+              db.prepare("INSERT INTO sessions (token, device_id, created_at) VALUES (?, ?, ?)").bind(crypto.randomUUID(), rawDeviceId, new Date().toISOString())
+            ]);
           } catch { return json({ error: "That username is already taken. Choose another one." }, 409); }
-          return json({ user: { device_id: deviceId, username } }, 201);
+          // Issue a server-side session token; clients should prefer X-Doge-Session going forward.
+          const tokenRow = await db.prepare("SELECT token FROM sessions WHERE device_id = ? ORDER BY created_at DESC LIMIT 1").bind(rawDeviceId).first();
+          return json({ user: { username }, token: tokenRow?.token || null }, 201);
         }
         if (!user) return json({ error: "Create your DOGE AI user first." }, 401);
 
@@ -715,7 +779,7 @@ export default {
         if (url.pathname === "/api/groups" && request.method === "POST") {
           const body = await request.json();
           const name = typeof body.name === "string" ? body.name.trim() : "";
-          if (name.length < 1 || name.length > 80 || !/^[\\p{L}\\p{N} _.'-]+$/u.test(name)) return json({ error: "Group names must be 1–80 characters and use letters, numbers, spaces, or . _ ' -." }, 400);
+          if (name.length < 1 || name.length > 80 || !/^[\p{L}\p{N} _.'-]+$/u.test(name)) return json({ error: "Group names must be 1–80 characters and use letters, numbers, spaces, or . _ ' -." }, 400);
           const id = crypto.randomUUID();
           await db.batch([
             db.prepare("INSERT INTO groups (id, name, owner_id) VALUES (?, ?, ?)").bind(id, name, deviceId),
@@ -724,12 +788,13 @@ export default {
           return json({ group: { id, name, owner_id: deviceId, member_count: 1 } }, 201);
         }
         const groupId = parts[2] || "";
-        if (!/^[a-f0-9-]{36}$/i.test(groupId)) return json({ error: "Invalid group." }, 400);
+        if (!UUID_RE.test(groupId)) return json({ error: "Invalid group." }, 400);
         const membership = await db.prepare("SELECT role FROM group_members WHERE group_id=? AND device_id=?").bind(groupId, deviceId).first();
         if (!membership) return json({ error: "You are not a member of this group." }, 403);
 
         if (parts[3] === "members" && request.method === "GET") {
-          const result = await db.prepare("SELECT u.device_id, u.username, gm.role FROM group_members gm JOIN users u ON u.device_id=gm.device_id WHERE gm.group_id=? ORDER BY CASE gm.role WHEN 'owner' THEN 0 ELSE 1 END, u.username").bind(groupId).all();
+          // Never expose raw device IDs (they are credentials); usernames are unique and sufficient.
+          const result = await db.prepare("SELECT u.username, gm.role FROM group_members gm JOIN users u ON u.device_id=gm.device_id WHERE gm.group_id=? ORDER BY CASE gm.role WHEN 'owner' THEN 0 ELSE 1 END, u.username").bind(groupId).all();
           return json({ members: result.results || [] });
         }
         if (parts[3] === "members" && request.method === "POST") {
@@ -756,21 +821,30 @@ export default {
           const answer = String(aiResult?.choices?.[0]?.message?.content ?? aiResult?.response ?? "").trim();
           if (!answer) return json({ error: "DOGE AI returned an empty reply." }, 502);
           const id = crypto.randomUUID();
-          await db.prepare("INSERT INTO group_messages (id, group_id, sender_id, content) VALUES (?, ?, ?, ?)").bind(id, groupId, deviceId, "[[DOGE_AI]] " + answer.slice(0, 5000)).run();
+          // AI replies use a reserved sender identity, not a content prefix users could forge.
+          await db.prepare("INSERT INTO group_messages (id, group_id, sender_id, content) VALUES (?, ?, ?, ?)").bind(id, groupId, "DOGE_AI", answer.slice(0, 5000)).run();
           return json({ success: true }, 201);
         }
         if (parts[3] === "messages" && request.method === "GET") {
-          const result = await db.prepare("SELECT m.id, m.sender_id, u.username, m.content, m.created_at FROM group_messages m JOIN users u ON u.device_id=m.sender_id WHERE m.group_id=? ORDER BY m.created_at DESC LIMIT 100").bind(groupId).all();
-          return json({ messages: (result.results || []).reverse().map(m => m.content.startsWith("[[DOGE_AI]] ") ? { ...m, sender_id: "DOGE_AI", username: "Doge AI", content: m.content.slice(12) } : m) });
+          const result = await db.prepare("SELECT m.id, m.sender_id, u.username, m.content, m.created_at FROM group_messages m LEFT JOIN users u ON u.device_id=m.sender_id WHERE m.group_id=? ORDER BY m.created_at DESC LIMIT 100").bind(groupId).all();
+          return json({ messages: (result.results || []).reverse().map(m => ({
+            id: m.id,
+            sender: m.sender_id === "DOGE_AI" ? "DOGE_AI" : (m.username || "unknown"),
+            username: m.sender_id === "DOGE_AI" ? "Doge AI" : (m.username || "unknown"),
+            content: m.content,
+            created_at: m.created_at
+          })) });
         }
         if (parts[3] === "messages" && request.method === "POST") {
+          const limiterKey = deviceId || request.headers.get("cf-connecting-ip") || "anonymous";
+          if (!rateLimit("msg:" + limiterKey, 30)) return json({ error: "You are posting too quickly. Please wait a moment." }, 429);
           const body = await request.json();
           if (typeof body.content !== "string") return json({ error: "Message content must be text." }, 400);
           const text = body.content.trim();
           if (!text || text.length > 5000) return json({ error: "Message must be 1–5,000 characters." }, 400);
           const id = crypto.randomUUID();
           await db.prepare("INSERT INTO group_messages (id, group_id, sender_id, content) VALUES (?, ?, ?, ?)").bind(id, groupId, deviceId, text).run();
-          return json({ message: { id, sender_id: deviceId, username: user.username, content: text } }, 201);
+          return json({ message: { id, sender: user.username, content: text } }, 201);
         }
         return json({ error: "Not found." }, 404);
       } catch (error) {

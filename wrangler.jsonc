@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "doge-ai",
-  "main": "src/worker.js",
+  "main": "worker-rs/build/index.js",
   "compatibility_date": "2026-11-09",
   "keep_vars": true,
   "ai": {

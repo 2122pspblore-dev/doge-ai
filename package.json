@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:worker": "cd worker-rs && worker-build --release",
     "preview": "vite preview",
-    "deploy": "npm run build && wrangler deploy",
-    "dev:worker": "npm run build && wrangler dev",
+    "deploy": "npm run build && npm run build:worker && wrangler deploy",
+    "dev:worker": "npm run build && npm run build:worker && wrangler dev",
     "desktop:build": "tauri build"
   },
   "dependencies": {

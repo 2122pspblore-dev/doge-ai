@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self' https:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; connect-src 'self' https://doge-ai.2122pspblore.workers.dev https:; font-src 'self' https: data:;",
       "capabilities": [
         "main-capability"
       ]
