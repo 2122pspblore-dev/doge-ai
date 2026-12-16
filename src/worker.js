@@ -474,6 +474,8 @@ export default {
           Professional: "Use a clear, professional and neutral tone."
         };
         const memory = typeof body.memory === "string" ? body.memory.slice(0, 3000) : "";
+        const allowedModels = ["auto", "fast", "thinking", "gemini", "groq", "openrouter"];
+        if (body.model !== undefined && !allowedModels.includes(body.model)) return json({ error: "Invalid model. Choose one of: " + allowedModels.join(", ") }, 400);
         const selectedProvider = ["gemini","groq","openrouter"].includes(body.model) ? body.model : "cloudflare";
         if (selectedProvider === "gemini" && !env.GEMINI_API_KEY) return json({ error: "Gemini is selected, but GEMINI_API_KEY is missing in Cloudflare Worker secrets." }, 503);
         if (selectedProvider === "groq" && !env.GROQ_API_KEY) return json({ error: "Groq is selected, but GROQ_API_KEY is missing in Cloudflare Worker secrets." }, 503);
@@ -515,10 +517,11 @@ export default {
         ];
         if (hasImages && !env.AI) return json({ error: "Image understanding requires the Cloudflare AI binding. Text chat can use the optional fallback." }, 503);
         let output;
+        let modelOptions;
         if (hasImages) {
           output = { provider: "cloudflare", result: await env.AI.run(model, { messages, max_tokens: 1800, temperature: body.advanced ? 0.5 : 0.35, stream: false }) };
         } else {
-          const modelOptions = { messages, max_tokens: requestedModel === "thinking" ? 3000 : 1800, temperature: body.advanced ? 0.5 : 0.35, stream: false, handoffPersonality: body.personality, skipCloudflare: selectedProvider !== "cloudflare", skipGemini: selectedProvider === "groq" || selectedProvider === "openrouter", skipGroq: selectedProvider === "openrouter", forceOpenRouter: selectedProvider === "openrouter" };
+          modelOptions = { messages, max_tokens: requestedModel === "thinking" ? 3000 : 1800, temperature: body.advanced ? 0.5 : 0.35, stream: false, handoffPersonality: body.personality, skipCloudflare: selectedProvider !== "cloudflare", skipGemini: selectedProvider === "groq" || selectedProvider === "openrouter", skipGroq: selectedProvider === "openrouter", forceOpenRouter: selectedProvider === "openrouter" };
           output = await runTextModel(env, model, modelOptions);
         }
         let result = output.result;
@@ -554,7 +557,7 @@ export default {
         return json({ reply, provider: output.provider, switched: output.provider !== "cloudflare", model: requestedModel, sources: liveSources, searchedAt: liveSources.length ? new Date().toISOString() : null });
       } catch (error) {
         const limited = /429|quota|rate.?limit|capacity|neurons|exceeded/i.test(String(error?.message || error));
-        return json({ error: limited ? "DOGE AI has reached the configured AI provider quota. Try again after the provider resets." : "DOGE AI provider error: " + String(error?.message || error).slice(0, 700) }, limited ? 429 : 502);
+        return json({ error: limited ? "DOGE AI has reached the configured AI provider quota. Try again after the provider resets." : "Assistant temporarily unavailable. Please try again." }, limited ? 429 : 502);
       }
     }
 
@@ -711,8 +714,8 @@ export default {
         }
         if (url.pathname === "/api/groups" && request.method === "POST") {
           const body = await request.json();
-          const name = String(body.name || "").trim().slice(0, 48);
-          if (!name) return json({ error: "Enter a group name." }, 400);
+          const name = typeof body.name === "string" ? body.name.trim() : "";
+          if (name.length < 1 || name.length > 80 || !/^[\\p{L}\\p{N} _.'-]+$/u.test(name)) return json({ error: "Group names must be 1–80 characters and use letters, numbers, spaces, or . _ ' -." }, 400);
           const id = crypto.randomUUID();
           await db.batch([
             db.prepare("INSERT INTO groups (id, name, owner_id) VALUES (?, ?, ?)").bind(id, name, deviceId),
@@ -762,7 +765,8 @@ export default {
         }
         if (parts[3] === "messages" && request.method === "POST") {
           const body = await request.json();
-          const text = String(body.content || "").trim();
+          if (typeof body.content !== "string") return json({ error: "Message content must be text." }, 400);
+          const text = body.content.trim();
           if (!text || text.length > 5000) return json({ error: "Message must be 1–5,000 characters." }, 400);
           const id = crypto.randomUUID();
           await db.prepare("INSERT INTO group_messages (id, group_id, sender_id, content) VALUES (?, ?, ?, ?)").bind(id, groupId, deviceId, text).run();
@@ -774,6 +778,10 @@ export default {
       }
     }
 
+    if (url.pathname.toLowerCase().startsWith("/api/")) {
+      if (request.method === "OPTIONS") return json({ error: "Method not allowed" }, 405);
+      return json({ error: "Not found" }, 404);
+    }
     return env.ASSETS.fetch(request);
   }
 };
