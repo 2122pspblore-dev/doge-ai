@@ -3,10 +3,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Users, Plus, Send, UserPlus, X, MessageCircle, Crown, RefreshCw, Bot } from 'lucide-react';
 
 const DEVICE_KEY = 'doge-ai-device-id-v1';
+const SESSION_KEY = 'doge-ai-session-v1';
 function getDeviceId() {
   let id = localStorage.getItem(DEVICE_KEY);
   if (!id) { id = crypto.randomUUID(); localStorage.setItem(DEVICE_KEY, id); }
   return id;
+}
+function getSessionToken() {
+  return localStorage.getItem(SESSION_KEY) || '';
 }
 export default function GroupChats() {
   const [deviceId] = useState(getDeviceId);
@@ -24,7 +28,7 @@ export default function GroupChats() {
   const [aiBusy, setAiBusy] = useState(false);
 
   const api = useCallback(async (path, options={}) => {
-    const response = await fetch(path, { ...options, headers: { 'Content-Type':'application/json', 'X-Doge-Device':deviceId, ...(options.headers||{}) } });
+    const response = await fetch(path, { ...options, headers: { 'Content-Type':'application/json', 'X-Doge-Device':deviceId, 'X-Doge-Session':getSessionToken(), ...(options.headers||{}) } });
     const data = await response.json().catch(()=>({}));
     if (!response.ok) throw new Error(data.error || 'Request failed');
     return data;
@@ -58,7 +62,7 @@ export default function GroupChats() {
 
   async function register(e) {
     e.preventDefault(); setBusy(true); setError('');
-    try { const data=await api('/api/users/register',{method:'POST',body:JSON.stringify({username})}); setUser(data.user); localStorage.setItem('doge-ai-profile-v1',JSON.stringify(data.user)); window.dispatchEvent(new Event('doge-ai-profile-updated')); }
+    try { const data=await api('/api/users/register',{method:'POST',body:JSON.stringify({username})}); setUser(data.user); if(data.token) localStorage.setItem(SESSION_KEY,data.token); localStorage.setItem('doge-ai-profile-v1',JSON.stringify(data.user)); window.dispatchEvent(new Event('doge-ai-profile-updated')); }
     catch(e) { setError(e.message); }
     finally { setBusy(false); }
   }
@@ -101,7 +105,7 @@ export default function GroupChats() {
           <div className="gc-room">
             {!selected?<div className="gc-empty gc-center">Choose a group or create a new one.</div>:<>
               <div className="gc-room-head"><div><b>{selected.name}</b><small>{members.length} members · {members.map(m=>'@'+m.username).join(', ')}</small></div>{selected.owner_id===deviceId&&<button onClick={invite}><UserPlus size={14}/> Add people</button>}</div>
-              <div className="gc-messages">{messages.map(m=><div className={'gc-message '+(m.sender_id===deviceId?'mine':m.sender_id==='DOGE_AI'?'gc-ai':'')} key={m.id}><b>{m.sender_id===deviceId?'You':m.sender_id==='DOGE_AI'?'DOGE AI':'@'+m.username}</b><p>{m.content}</p></div>)}</div>
+              <div className="gc-messages">{messages.map(m=><div className={'gc-message '+(m.sender===user?.username?'mine':m.sender==='DOGE_AI'?'gc-ai':'')} key={m.id}><b>{m.sender===user?.username?'You':m.sender==='DOGE_AI'?'DOGE AI':'@'+(m.username||m.sender)}</b><p>{m.content}</p></div>)}</div>
               <div className="gc-room-actions"><button type="button" onClick={askAI} disabled={aiBusy||!messages.length}><Bot size={14}/>{aiBusy?'DOGE AI is thinking…':'Ask DOGE AI'}</button></div>
               <form className="gc-compose" onSubmit={send}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Message this group…" maxLength={5000}/><button disabled={!draft.trim()}><Send size={15}/></button></form>
             </>}
